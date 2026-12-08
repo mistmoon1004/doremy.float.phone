@@ -25,7 +25,16 @@ const SKIP_RESPONSE_HEADERS = [
 export default async (request) => {
   const url = new URL(request.url);
   const stripped = url.pathname.replace(/^\/api\/relay/, "") || "/";
-  const target = `${UPSTREAM_ROOT}${stripped}${url.search}`;
+
+  // 两种写法：
+  //   /api/relay/h/<上游域名>/<路径>  → 转发到 https://<上游域名>/<路径>（通用写法，
+  //     换任何中转站都不用改代码，Base URL 填
+  //     https://<本站>/api/relay/h/api.star-mc.top/v1 即可）
+  //   /api/relay/<路径>               → 转发到默认上游 FLOAT_RELAY_UPSTREAM
+  const hostMatch = stripped.match(/^\/h\/([^/]+)(\/.*)?$/);
+  const target = hostMatch
+    ? `https://${hostMatch[1]}${hostMatch[2] || "/"}${url.search}`
+    : `${UPSTREAM_ROOT}${stripped}${url.search}`;
 
   const headers = new Headers(request.headers);
   SKIP_REQUEST_HEADERS.forEach((key) => headers.delete(key));
