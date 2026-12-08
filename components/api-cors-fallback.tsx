@@ -35,8 +35,7 @@ function relayUrlFor(rawUrl: string): string | null {
 
 type PatchedFetch = typeof window.fetch & { __floatCorsFallback?: boolean };
 
-export function ApiCorsFallback() {
-    useEffect(() => {
+function installCorsFallback() {
         const original = window.fetch;
         if (!original || (original as PatchedFetch).__floatCorsFallback) return;
 
@@ -69,10 +68,17 @@ export function ApiCorsFallback() {
         };
         patched.__floatCorsFallback = true;
         window.fetch = patched;
+        console.info("[ApiCorsFallback] 已启用：直连失败自动转同源转发");
+}
 
-        return () => {
-            if (window.fetch === patched) window.fetch = original;
-        };
+// 模块一加载就装，比等 React effect 更早，也不受组件是否挂载影响
+if (typeof window !== "undefined") {
+    installCorsFallback();
+}
+
+export function ApiCorsFallback() {
+    useEffect(() => {
+        installCorsFallback();
     }, []);
 
     return null;
