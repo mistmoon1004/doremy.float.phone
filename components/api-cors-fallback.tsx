@@ -71,9 +71,25 @@ function installCorsFallback() {
         console.info("[ApiCorsFallback] 已启用：直连失败自动转同源转发");
 }
 
+// 线上实测发现补丁装上后会被后续加载的脚本换回原生 fetch，这里做一次自愈：
+// 每 500ms 检查一次，掉了就重新装（装过就跳过，不会层层套娃）。
+function keepInstalled() {
+    if (typeof window === "undefined") return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+        attempts += 1;
+        if (attempts > 1200) {
+            window.clearInterval(timer);
+            return;
+        }
+        installCorsFallback();
+    }, 500);
+}
+
 // 模块一加载就装，比等 React effect 更早，也不受组件是否挂载影响
 if (typeof window !== "undefined") {
     installCorsFallback();
+    keepInstalled();
 }
 
 export function ApiCorsFallback() {
