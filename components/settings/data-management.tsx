@@ -62,6 +62,7 @@ import {
 import { clearStorageCategory, scanStorageSpace, type StorageCategoryId, type StorageCategoryStat } from "@/lib/storage-space";
 import { isAndroidBrowser, isIOSBrowser } from "@/lib/download-utils";
 import type { BackupManifest, DataModuleId, DataSnapshot, ImportResult, ModuleStats } from "@/lib/data-management/types";
+import type { CharacterResidueSummary } from "@/lib/character-residue";
 
 type PendingImport = {
   file: File;
@@ -84,7 +85,8 @@ type ConfirmRequest =
   | { type: "import"; moduleIds: DataModuleId[]; labels: string; overwrite: boolean }
   | { type: "clear"; moduleIds: DataModuleId[]; labels: string }
   | { type: "media-maintenance" }
-  | { type: "orphan-theme" };
+  | { type: "orphan-theme" }
+  | { type: "character-residue" };
 
 type DataManagementProps = {
   onNotice?: (message: string) => void;
@@ -306,6 +308,8 @@ export function DataManagement({ onNotice }: DataManagementProps) {
   const [restorePending, setRestorePending] = useState<PendingCloudRestore | null>(null);
   const [mediaConfig, setMediaConfig] = useState<MediaMaintenanceConfig>(DEFAULT_MEDIA_MAINTENANCE_CONFIG);
   const [mediaState, setMediaState] = useState<MediaMaintenanceState>({});
+  const [residue, setResidue] = useState<CharacterResidueSummary | null>(null);
+  const [residueScanning, setResidueScanning] = useState(false);
   const [spaceStats, setSpaceStats] = useState<StorageCategoryStat[] | null>(null);
   const [spaceScanning, setSpaceScanning] = useState(false);
   const [spaceScanDetail, setSpaceScanDetail] = useState<string | null>(null);
@@ -573,6 +577,39 @@ export function DataManagement({ onNotice }: DataManagementProps) {
     return formatMediaMaintenanceResult(result);
   });
 
+  const scanResidue = async () => {
+    if (residueScanning) return;
+    setResidueScanning(true);
+    try {
+      const { scanCharacterResidue } = await import("@/lib/character-residue");
+      const summary = scanCharacterResidue();
+      setResidue(summary);
+      if (summary.characterIds.length + summary.sessionIds.length === 0) {
+        onNotice?.("没有发现已删除角色的残留。");
+      }
+    } catch (error) {
+      console.warn("[DataManagement] 残留扫描失败", error);
+      onNotice?.("扫描失败，请稍后再试。");
+    } finally {
+      setResidueScanning(false);
+    }
+  };
+
+  const executeResidueClean = () => runAction("残留清理中", async () => {
+    if (!residue) return;
+    const { cleanCharacterResidue } = await import("@/lib/character-residue");
+    const result = await cleanCharacterResidue(residue);
+    setResidue(null);
+    const parts = [
+      result.sessions ? `会话 ${result.sessions}` : "",
+      result.moments ? `朋友圈 ${result.moments}` : "",
+      result.rules ? `排期 ${result.rules}` : "",
+      result.life ? `生活记录 ${result.life}` : "",
+    ].filter(Boolean);
+    if (result.characters === 0 && parts.length === 0) return "没有需要清理的数据。";
+    return `已清理 ${result.characters} 个已删除角色的残留${parts.length ? `：${parts.join("、")}` : ""}。`;
+  });
+
   const rescanStorageSpace = async (silent = false) => {
     if (spaceScanning) return;
     setSpaceScanning(true);
@@ -620,6 +657,10 @@ export function DataManagement({ onNotice }: DataManagementProps) {
     }
     if (request.type === "orphan-theme") {
       void executeOrphanThemeCleanup();
+      return;
+    }
+    if (request.type === "character-residue") {
+      void executeResidueClean();
       return;
     }
     void executeClearSelected(request.moduleIds);
@@ -729,6 +770,47 @@ export function DataManagement({ onNotice }: DataManagementProps) {
               {busy === "孤儿素材清理中" ? <><Loader2 size={16} className="animate-spin" /> 清理中…</> : <><Trash2 size={16} /> 清理未引用主题素材</>}
             </button>
           </div>
+        </div>
+      </div>
+
+      <div className="data-section">
+        <DataSectionTitle>Character Cleanup</DataSectionTitle>
+        <div className="menu-group">
+          <div className="menu-item data-readonly-item">
+            <DataSettingsIcon icon={UserRound} color={BINDING_ACCENTS.api} />
+            <div className="menu-label-group">
+              <span className="menu-label">已删除角色的残留</span>
+              <span className="menu-desc">
+                {residue
+                  ? (residue.characterIds.length + residue.sessionIds.length > 0
+                    ? `发现 ${residue.characterIds.length + residue.sessionIds.length} 处残留：会话 ${residue.counts.sessions}、朋友圈 ${residue.counts.moments}、排期 ${residue.counts.rules}、生活记录 ${residue.counts.life}。`
+                    : "检查完成，没有发现残留。")
+                  : "角色删掉后，聊天、朋友圈、记忆和生活记录里可能还留着它的数据；这里可以扫一遍再清掉。"}
+              </span>
+            </div>
+            <div className="menu-right data-inline-actions">
+              <button
+                type="button"
+                className="ui-btn ui-btn-outline py-1 px-3 ts-12"
+                onClick={() => void scanResidue()}
+                disabled={residueScanning || Boolean(busy)}
+              >
+                {residueScanning ? <><Loader2 size={14} className="animate-spin" /> 检查中</> : "检查"}
+              </button>
+            </div>
+          </div>
+          {residue && residue.characterIds.length + residue.sessionIds.length > 0 && (
+            <div className="data-menu-actions">
+              <button
+                type="button"
+                className={`ui-btn ui-btn-outline ${busy === "残留清理中" ? "is-busy" : ""}`}
+                onClick={() => setConfirmRequest({ type: "character-residue" })}
+                disabled={Boolean(busy)}
+              >
+                {busy === "残留清理中" ? <><Loader2 size={16} className="animate-spin" /> 清理中…</> : <><Trash2 size={16} /> 清理这些残留</>}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1165,7 +1247,9 @@ export function DataManagement({ onNotice }: DataManagementProps) {
                   ? "确认立即清理媒体？"
                   : confirmRequest.type === "orphan-theme"
                     ? "确认清理未引用主题素材？"
-                    : "确认清理模块？"
+                    : confirmRequest.type === "character-residue"
+                      ? "确认清理已删除角色的残留？"
+                      : "确认清理模块？"
           }
           message={
             confirmRequest.type === "export"
@@ -1178,10 +1262,12 @@ export function DataManagement({ onNotice }: DataManagementProps) {
                   ? "将按规则压缩/清理过期动态媒体：4 天以上压缩图片，7 天以上清理聊天图片、朋友圈/小红书真实图和本地音乐，并清理确定无引用的旧主题素材。壁纸、图标、dock、字体等仍在引用的常驻资源不会删除。是否继续？"
                   : confirmRequest.type === "orphan-theme"
                     ? "将扫描当前仍被引用的主题素材，只删除确定无引用的旧图片、旧字体、旧 dock、旧图标皮肤等素材。是否继续？"
-                    : `清理 ${confirmRequest.labels} 会删除对应数据。建议先备份。是否继续？`
+                    : confirmRequest.type === "character-residue"
+                      ? `将删除已不在角色库中的角色留下的数据：${residue ? `会话 ${residue.counts.sessions}、朋友圈 ${residue.counts.moments}、排期 ${residue.counts.rules}、生活记录 ${residue.counts.life}` : "会话、朋友圈、记忆与生活记录"}。当前角色库里的角色不会被改动。是否继续？`
+                      : `清理 ${confirmRequest.labels} 会删除对应数据。建议先备份。是否继续？`
           }
           icon={confirmRequest.type === "export" ? Download : confirmRequest.type === "import" ? Upload : confirmRequest.type === "media-maintenance" ? Archive : AlertTriangle}
-          variant={confirmRequest.type === "clear" || confirmRequest.type === "media-maintenance" || confirmRequest.type === "orphan-theme" || (confirmRequest.type === "import" && confirmRequest.overwrite) ? "danger" : "action"}
+          variant={confirmRequest.type === "clear" || confirmRequest.type === "media-maintenance" || confirmRequest.type === "orphan-theme" || confirmRequest.type === "character-residue" || (confirmRequest.type === "import" && confirmRequest.overwrite) ? "danger" : "action"}
           confirmLabel={
             confirmRequest.type === "export"
               ? "确认导出"
@@ -1189,7 +1275,9 @@ export function DataManagement({ onNotice }: DataManagementProps) {
                 ? confirmRequest.overwrite ? "确认覆盖" : "确认导入"
                 : confirmRequest.type === "media-maintenance"
                   ? "立即执行"
-                  : "确认清理"
+                  : confirmRequest.type === "character-residue"
+                    ? "确认清理"
+                    : "确认清理"
           }
           onConfirm={handleConfirmRequest}
           onCancel={() => setConfirmRequest(null)}
